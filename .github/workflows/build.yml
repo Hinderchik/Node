@@ -1,0 +1,38 @@
+name: Build
+
+# Собираем автономный node.exe при каждом push в main (работает и в приватных репозиториях:
+# артефакты видят только участники репозитория).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    name: Build node.exe (Windows)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Compile (release)
+        run: cargo build --release
+
+      - name: Verify binary
+        run: |
+          if (-not (Test-Path "target\release\node.exe")) {
+            Write-Error "target\release\node.exe not found"
+            exit 1
+          }
+        shell: powershell
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: node-windows
+          path: target/release/node.exe
+          retention-days: 90
