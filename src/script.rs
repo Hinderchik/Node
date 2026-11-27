@@ -1,6 +1,8 @@
-// src/script.rs
-use rhai::{Engine, Scope};
+//! Скриптовый движок: Rhai + API функций, влияющих на граф.
+
+use rhai::{Engine, Scope, Dynamic};
 use std::sync::Mutex;
+
 use crate::graph::{GlobalVar, Graph};
 
 enum Action {
@@ -12,15 +14,15 @@ enum Action {
 static ACTIONS: Mutex<Vec<Action>> = Mutex::new(Vec::new());
 
 pub fn api_set_active(name: String, active: bool) {
-    if let Ok(mut q) = ACTIONS.lock() { q.push(Action::SetActive(name, active)); }
+    if let Ok(mut queue) = ACTIONS.lock() { queue.push(Action::SetActive(name, active)); }
 }
 
 pub fn api_set_edge_color(from: String, to: String, color: String) {
-    if let Ok(mut q) = ACTIONS.lock() { q.push(Action::SetEdgeColor(from, to, color)); }
+    if let Ok(mut queue) = ACTIONS.lock() { queue.push(Action::SetEdgeColor(from, to, color)); }
 }
 
 pub fn api_log(msg: String) {
-    if let Ok(mut q) = ACTIONS.lock() { q.push(Action::Log(msg)); }
+    if let Ok(mut queue) = ACTIONS.lock() { queue.push(Action::Log(msg)); }
 }
 
 pub struct ScriptEngine { engine: Engine }
@@ -34,39 +36,59 @@ impl ScriptEngine {
         Self { engine }
     }
 
-    pub fn run_node(&self, graph: &mut Graph, node_id: &str, script: &str, vars: &[GlobalVar]) -> Vec<String> {
-        let guard = ACTIONS.lock().unwrap_or_else(|e| e.into_inner());
-        guard.clear();
-        let mut scope = Scope::new();
-        for v in vars { scope.push(v.name.clone(), v.value); }
-        let res = self.engine.eval_with_scope(&mut scope, script);
-        let actions = std::mem::take(&mut *guard);
-        drop(guard);
+    pub fn run(
+        &self,
+        graph: &mut Graph,
+        node_id: &str,
+        script: &str,
+        vars: &[GlobalVar],
+    ) -> Vec<String> {
+        // Очередь чистим ДО запуска: во время eval функции API сами
+        // захватывают этот же мьютекс, поэтому держать его нельзя.
+        if let Ok(mut queue) = ACTIONS.lock() {
+            queue.clear();
+        }
 
-        let mut logs = Vec::new();
-        for act in actions {
-            match act {
-                Action::SetActive(name, val) => {
-                    if let Some(n) = graph.nodes.iter_mut().find(|n| n.id == name) {
-                        n.enabled = val;
-                    }
-                    logs.push(format!("[{node_id}] set_active(\"{name}\", {val})"));
+        let mut scope = Scope::new();
+        for var in vars {
+            scope.push(var.name.clone(), var.value);
+        }
+        let result = self.engine.eval_with_scope::<Dynamic>(&mut scope, script);
+
+        let actions = match ACTIONS.lock() {
+            Ok(mut queue) => std::mem::take(&mut *queue),
+            Err(poisoned) => std::mem::take(&mut *poisoned.into_inner()),
+        };
+
+        let mut logs: Vec<String> = Vec::new();
+        for action in actions {
+            match action {
+                Action::SetActive(name, enabled) => {
+                    if let Some(idx) = graph.node_index(&name) { graph.nodes[idx].enabled = enabled; }
+                    logs.push(format!("[{node_id}] set_active(\"{name}\", {enabled})"));
                 }
-                Action::SetEdgeColor(from, to, col) => {
-                    let col_norm = match col.to_lowercase().as_str() {
-                        "red" => "red", "green" => "green", "blue" => "blue", "orange" => "orange", _ => "gray"
-                    }.to_string();
-                    if let Some(e) = graph.edges.iter_mut().find(|e| e.from == from && e.to == to) {
-                        e.color = col_norm.clone();
-                    }
-                    logs.push(format!("[{node_id}] set_edge_color(\"{from}\", \"{to}\", \"{col_norm}\")"));
+                Action::SetEdgeColor(from, to, color) => {
+                    let col = normalize_color(&color);
+                    if let Some(idx) = graph.edge_index(&from, &to) { graph.edges[idx].color = col.clone(); }
+                    logs.push(format!("[{node_id}] set_edge_color(\"{from}\", \"{to}\", \"{col}\")"));
                 }
-                Action::Log(txt) => logs.push(format!("[{node_id}] {txt}")),
+                Action::Log(message) => { logs.push(format!("[{node_id}] {message}")); }
             }
         }
-        if let Err(e) = res {
-            logs.push(format!("[{node_id}] script error: {e}"));
+        if let Err(e) = result {
+            logs.push(format!("[{node_id}] SCRIPT ERROR: {e}"));
         }
         logs
+    }
+}
+
+fn normalize_color(name: &str) -> String {
+    let lower = name.to_lowercase();
+    match lower.as_str() {
+        "red" | "красный" | "красным" => "red".to_string(),
+        "green" | "зеленый" | "зелёный" | "зеленым" | "зелёным" => "green".to_string(),
+        "blue" | "синий" | "синим" => "blue".to_string(),
+        "orange" | "оранжевый" | "оранжевым" => "orange".to_string(),
+        _ => "gray".to_string(),
     }
 }

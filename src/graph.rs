@@ -1,214 +1,175 @@
-//! Модель данных: ноды, связи, глобальные переменные и сериализация проекта.
+//! Модель данных: узлы графа, связи, глобальные переменные, проект (сериализация).
 
 use serde::{Deserialize, Serialize};
 
 fn default_color() -> String {
     "gray".into()
 }
+
 fn default_true() -> bool {
     true
 }
 
-/// Визуальный блок на холсте.
+/// Узел на холсте.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Node {
-    /// Уникальный идентификатор (используется в скриптах и связях).
+    /// Уникальное имя узла; именно его используют скрипты (set_active и т.п.).
     pub id: String,
-    /// Заголовок, отображаемый в шапке ноды.
-    pub title: String,
-    /// Описание / заметка (многострочное, рендерится в теле ноды).
+    /// Заметка / описание, отображается в теле узла.
     pub note: String,
     /// Скрипт на Rhai, выполняется при «Выполнить логику».
     pub script: String,
-    /// Позиция левого верхнего угла в мировых координатах.
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
+    /// Мировые координаты левого верхнего угла.
+    pub pos: [f32; 2],
+    /// Размер в мировых координатах.
+    pub size: [f32; 2],
     /// Цвет обводки/заливки: "gray" | "red" | "green" | "blue" | "orange".
     #[serde(default = "default_color")]
     pub color: String,
-    /// Включена ли нода (скрипты могут выключать её через set_active).
+    /// Включён ли узел (скрипты могут выключать его через set_active).
     #[serde(default = "default_true")]
     pub enabled: bool,
 }
 
-impl Node {
-    pub fn new(id: String, title: String, x: f32, y: f32) -> Self {
-        Self {
-            id,
-            title,
-            note: String::new(),
-            script: String::new(),
-            x,
-            y,
-            w: 220.0,
-            h: 130.0,
-            color: "gray".into(),
-            enabled: true,
-        }
-    }
-
-    pub fn rect(&self) -> [f32; 4] {
-        [self.x, self.y, self.w, self.h]
-    }
-}
-
-/// Стрелка от ноды `from` к ноде `to`.
+/// Связь (стрелка) между двумя узлами.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Edge {
+    /// Имя узла-источника.
     pub from: String,
+    /// Имя узла-приёмника.
     pub to: String,
-    /// Текстовая метка, рисуемая посередине кривой.
+    /// Текстовая метка, рисующаяся посередине кривой.
     #[serde(default)]
     pub label: String,
-    /// Цвет: "gray" | "red" | "green" | "blue" | "orange".
+    /// Цвет связи: "gray" | "red" | "green" | "blue" | "orange".
     #[serde(default = "default_color")]
     pub color: String,
 }
 
-/// Глобальная булева переменная, доступная во всех скриптах.
+/// Глобальная булева переменная, доступная из всех скриптов.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GlobalVar {
     pub name: String,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub value: bool,
 }
 
-/// Полный проект (сериализуется в .json).
+/// Полный проект — то, что сохраняется в .json.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Project {
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
     pub vars: Vec<GlobalVar>,
+    #[serde(default)]
+    pub next_id: u32,
 }
 
-/// Стартовый пример графа, показывающий работу скриптового движка.
-pub fn demo_project() -> Project {
-    let nodes = vec![
-        Node {
-            id: "root".into(),
-            title: "Game Root".into(),
-            note: "Входная точка пайплайна.\nСчитывает глобальные переменные и включает нужные ветки.".into(),
-            script: r#"if has_pickaxe {
-    set_active("Mining", true);
-    set_edge_color("root", "Mining", "green");
-    log("Ломик найден — ветка добычи активна");
-} else {
-    set_active("Mining", false);
-    set_edge_color("root", "Mining", "gray");
-    log("Нет ломика — добыча выключена");
+/// Живое состояние графа в приложении.
+#[derive(Clone, Debug, Default)]
+pub struct Graph {
+    pub nodes: Vec<Node>,
+    pub edges: Vec<Edge>,
+    pub vars: Vec<GlobalVar>,
+    pub next_id: u32,
 }
-if upscaling {
-    set_active("Upscaler", true);
-    set_active("TAAU", true);
-    set_active("Motion Vectors", true);
-    log("Апскейлинг вкл.: TAAU + Motion Vectors активны");
-} else {
-    set_active("Upscaler", false);
-    set_active("TAAU", false);
-    set_active("Motion Vectors", false);
-    log("Апскейлинг выкл.: ветка рендера гаснет");
-}"#
-            .into(),
-            x: 60.0,
-            y: 80.0,
-            w: 250.0,
-            h: 200.0,
-            color: "blue".into(),
-            enabled: true,
-        },
-        Node {
-            id: "Mining".into(),
-            title: "Mining".into(),
-            note: "Требуется ломик (has_pickaxe).".into(),
-            script: String::new(),
-            x: 420.0,
-            y: 60.0,
-            w: 200.0,
-            h: 110.0,
-            color: "orange".into(),
-            enabled: true,
-        },
-        Node {
-            id: "Upscaler".into(),
-            title: "Upscaler".into(),
-            note: "Включает апскейлинг (upscaling).".into(),
-            script: String::new(),
-            x: 420.0,
-            y: 220.0,
-            w: 200.0,
-            h: 110.0,
-            color: "green".into(),
-            enabled: true,
-        },
-        Node {
-            id: "TAAU".into(),
-            title: "TAAU".into(),
-            note: "Temporal upscaling.\nЗависит от Motion Vectors.".into(),
-            script: String::new(),
-            x: 760.0,
-            y: 160.0,
-            w: 200.0,
-            h: 120.0,
-            color: "red".into(),
-            enabled: true,
-        },
-        Node {
-            id: "Motion Vectors".into(),
-            title: "Motion Vectors".into(),
-            note: "Генерация векторов движения для TAAU.".into(),
-            script: String::new(),
-            x: 760.0,
-            y: 320.0,
-            w: 200.0,
-            h: 110.0,
-            color: "gray".into(),
-            enabled: true,
-        },
-    ];
 
-    let edges = vec![
-        Edge {
-            from: "root".into(),
-            to: "Mining".into(),
-            label: "has pickaxe".into(),
-            color: "gray".into(),
-        },
-        Edge {
-            from: "root".into(),
-            to: "Upscaler".into(),
-            label: "Color + Depth".into(),
-            color: "gray".into(),
-        },
-        Edge {
-            from: "Upscaler".into(),
-            to: "TAAU".into(),
-            label: "if upscaling".into(),
-            color: "gray".into(),
-        },
-        Edge {
-            from: "Motion Vectors".into(),
-            to: "TAAU".into(),
-            label: "mv input".into(),
-            color: "gray".into(),
-        },
-    ];
+impl Graph {
+    pub fn new() -> Self {
+        Self {
+            next_id: 1,
+            ..Default::default()
+        }
+    }
 
-    let vars = vec![
-        GlobalVar {
-            name: "upscaling".into(),
-            value: true,
-        },
-        GlobalVar {
-            name: "has_pickaxe".into(),
-            value: true,
-        },
-    ];
+    pub fn from_project(mut p: Project) -> Self {
+        let fallback = p.nodes.iter().fold(1u32, |max, n| {
+            n.id.trim_start_matches("Node ")
+                .parse::<u32>()
+                .map(|num| num + 1)
+                .unwrap_or(max)
+                .max(max)
+        });
+        let next_id = if p.next_id > 1 {
+            p.next_id
+        } else {
+            fallback
+        };
+        Self {
+            nodes: std::mem::take(&mut p.nodes),
+            edges: std::mem::take(&mut p.edges),
+            vars: std::mem::take(&mut p.vars),
+            next_id,
+        }
+    }
 
-    Project {
-        nodes,
-        edges,
-        vars,
+    pub fn to_project(&self) -> Project {
+        Project {
+            nodes: self.nodes.clone(),
+            edges: self.edges.clone(),
+            vars: self.vars.clone(),
+            next_id: self.next_id,
+        }
+    }
+
+    /// Следующее свободное имя узла.
+    pub fn take_next_title(&mut self) -> String {
+        loop {
+            let title = format!("Node {}", self.next_id);
+            self.next_id += 1;
+            if !self.nodes.iter().any(|n| n.id == title) {
+                return title;
+            }
+        }
+    }
+
+    /// Создать узел; возвращает его индекс.
+    pub fn add_node(&mut self, title: String, pos: [f32; 2]) -> usize {
+        let idx = self.nodes.len();
+        self.nodes.push(Node {
+            id: title,
+            note: String::new(),
+            script: String::new(),
+            pos,
+            size: [220.0, 120.0],
+            color: "gray".into(),
+            enabled: true,
+        });
+        idx
+    }
+
+    /// Создать связь; `None`, если такая уже есть или `from == to`.
+    pub fn add_edge(&mut self, from: &str, to: &str) -> Option<usize> {
+        if from == to {
+            return None;
+        }
+        if self.edges.iter().any(|e| e.from == from && e.to == to) {
+            return None;
+        }
+        let idx = self.edges.len();
+        self.edges.push(Edge {
+            from: from.to_string(),
+            to: to.to_string(),
+            label: String::new(),
+            color: "gray".into(),
+        });
+        Some(idx)
+    }
+
+    /// Удалить узел и все его связи.
+    pub fn remove_node(&mut self, idx: usize) {
+        if idx >= self.nodes.len() {
+            return;
+        }
+        let id = self.nodes[idx].id.clone();
+        self.nodes.remove(idx);
+        self.edges.retain(|e| e.from != id && e.to != id);
+    }
+
+    pub fn node_index(&self, id: &str) -> Option<usize> {
+        self.nodes.iter().position(|n| n.id == id)
+    }
+
+    pub fn edge_index(&self, from: &str, to: &str) -> Option<usize> {
+        self.edges.iter().position(|e| e.from == from && e.to == to)
     }
 }

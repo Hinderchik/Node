@@ -1,5 +1,9 @@
-// .gitignore
+# Rust build output
 /target
-Cargo.lock
+
+# Backups
 *.rs.bk
+
+# OS junk
 .DS_Store
+Thumbs.db
